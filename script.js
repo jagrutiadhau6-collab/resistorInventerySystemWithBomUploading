@@ -13,41 +13,37 @@ let currentIndex = 0;
 // START APPLICATION
 // =============================================
 
-document.addEventListener("DOMContentLoaded", function () {
+document.addEventListener("DOMContentLoaded", () => {
 
-    const searchInput = document.getElementById("search");
-    const categorySelect = document.getElementById("category");
-    const packageSelect = document.getElementById("package");
+    document.getElementById("search")
+        ?.addEventListener("input", searchResistors);
 
-    if (searchInput) {
-        searchInput.addEventListener("input", searchResistors);
-    }
+    document.getElementById("category")
+        ?.addEventListener("change", searchResistors);
 
-    if (categorySelect) {
-        categorySelect.addEventListener("change", searchResistors);
-    }
-
-    if (packageSelect) {
-        packageSelect.addEventListener("change", searchResistors);
-    }
+    document.getElementById("package")
+        ?.addEventListener("change", searchResistors);
 
     loadData();
 
+    updateButtons();
 });
 
 
 // =============================================
-// LOAD INVENTORY DATA FROM JAVA
+// LOAD INVENTORY
 // =============================================
 
 async function loadData() {
+
+    const message = document.getElementById("message");
 
     try {
 
         const response = await fetch("/api/inventory");
 
         if (!response.ok) {
-            throw new Error("Unable to load inventory");
+            throw new Error("Inventory API error");
         }
 
         inventory = await response.json();
@@ -55,28 +51,28 @@ async function loadData() {
         console.log("Inventory Loaded:", inventory);
 
         loadDropdowns();
-
         showRecords(inventory);
-
         updateInventoryCounts(inventory);
+
+        if (message) {
+            message.innerText =
+                "Inventory loaded successfully. Total records: " +
+                inventory.length;
+        }
 
     } catch (error) {
 
-        console.error("Inventory Error:", error);
-
-        const message = document.getElementById("message");
+        console.error(error);
 
         if (message) {
-            message.innerText = "Unable to load inventory CSV.";
+            message.innerText = "Unable to load Inventory CSV.";
         }
-
     }
-
 }
 
 
 // =============================================
-// LOAD CATEGORY AND PACKAGE DROPDOWNS
+// LOAD DROPDOWNS
 // =============================================
 
 function loadDropdowns() {
@@ -84,24 +80,16 @@ function loadDropdowns() {
     const categorySelect = document.getElementById("category");
     const packageSelect = document.getElementById("package");
 
-    if (!categorySelect || !packageSelect) {
-        return;
-    }
+    if (!categorySelect || !packageSelect) return;
 
     const categories = [
-        ...new Set(
-            inventory
-                .map(item => item.category)
-                .filter(value => value && value.trim() !== "")
-        )
+        ...new Set(inventory.map(item => item.category)
+            .filter(Boolean))
     ];
 
     const packages = [
-        ...new Set(
-            inventory
-                .map(item => item.package)
-                .filter(value => value && value.trim() !== "")
-        )
+        ...new Set(inventory.map(item => item.package)
+            .filter(Boolean))
     ];
 
     categorySelect.innerHTML =
@@ -110,28 +98,87 @@ function loadDropdowns() {
     packageSelect.innerHTML =
         '<option value="">All Packages</option>';
 
-    categories.sort().forEach(category => {
+    categories.sort().forEach(value => {
 
         const option = document.createElement("option");
-
-        option.value = category;
-        option.textContent = category;
-
+        option.value = value;
+        option.textContent = value;
         categorySelect.appendChild(option);
 
     });
 
-    packages.sort().forEach(packageName => {
+    packages.sort().forEach(value => {
 
         const option = document.createElement("option");
-
-        option.value = packageName;
-        option.textContent = packageName;
-
+        option.value = value;
+        option.textContent = value;
         packageSelect.appendChild(option);
 
     });
+}
 
+
+// =============================================
+// OHMS PARSING
+// =============================================
+
+function parseOhms(value) {
+
+    if (value === null || value === undefined) return 0;
+
+    let text = String(value).toUpperCase().trim();
+
+    // Remove tolerance suffix
+    text = text.replace(/[,;]\s*\d+(?:\.\d+)?[%&]?$/, "");
+    text = text.replace(/(?:±|\+\/-)\s*\d+(?:\.\d+)?%?/g, "");
+    text = text.replace(/\s*\d+(?:\.\d+)?%$/, "");
+
+    // Remove units
+    text = text
+        .replace(/OHMS?/g, "")
+        .replace(/Ω/g, "")
+        .replace(/\s/g, "");
+
+    // E represents ohms in some inventory formats
+    text = text.replace(/E/g, "R");
+
+    // Handle 4K7, 4R7, 1M5
+    const specialMatch = text.match(/^(\d+)([RKM])(\d+)$/);
+
+    if (specialMatch) {
+
+        const first = Number(specialMatch[1]);
+        const last = Number(specialMatch[3]);
+
+        const multiplier = {
+            R: 1,
+            K: 1000,
+            M: 1000000
+        }[specialMatch[2]];
+
+        return (
+            first + last / Math.pow(10, specialMatch[3].length)
+        ) * multiplier;
+    }
+
+    // Handle 470, 470R, 4.7K, 1M
+    const normalMatch = text.match(/^(\d+(?:\.\d+)?)([RKM]?)$/);
+
+    if (normalMatch) {
+
+        const number = Number(normalMatch[1]);
+
+        const multiplier = {
+            "": 1,
+            R: 1,
+            K: 1000,
+            M: 1000000
+        }[normalMatch[2]];
+
+        return number * multiplier;
+    }
+
+    return 0;
 }
 
 
@@ -141,37 +188,52 @@ function loadDropdowns() {
 
 function searchResistors() {
 
-    const searchInput = document.getElementById("search");
-    const categorySelect = document.getElementById("category");
-    const packageSelect = document.getElementById("package");
+    const searchValue = document.getElementById("search")
+        ?.value.trim().toLowerCase() || "";
 
-    const searchValue = searchInput
-        ? searchInput.value.trim().toLowerCase()
-        : "";
+    const selectedCategory =
+        document.getElementById("category")?.value || "";
 
-    const selectedCategory = categorySelect
-        ? categorySelect.value
-        : "";
+    const selectedPackage =
+        document.getElementById("package")?.value || "";
 
-    const selectedPackage = packageSelect
-        ? packageSelect.value
-        : "";
+    const searchedOhms = parseOhms(searchValue);
 
     const filteredData = inventory.filter(item => {
 
-        const matchesSearch =
-            String(item.uniqueCode || "").toLowerCase().includes(searchValue) ||
-            String(item.category || "").toLowerCase().includes(searchValue) ||
-            String(item.package || "").toLowerCase().includes(searchValue) ||
-            String(item.value || "").toLowerCase().includes(searchValue) ||
-            String(item.location || "").toLowerCase().includes(searchValue);
+        const uniqueCode = String(item.uniqueCode || "").toLowerCase();
+        const category = String(item.category || "").toLowerCase();
+        const packageName = String(item.package || "").toLowerCase();
+        const value = String(item.value || "").toLowerCase();
+        const location = String(item.location || "").toLowerCase();
+
+        let matchesSearch =
+            searchValue === "" ||
+            uniqueCode.includes(searchValue) ||
+            category.includes(searchValue) ||
+            packageName.includes(searchValue) ||
+            value.includes(searchValue) ||
+            location.includes(searchValue);
+
+        // Numeric Ohms comparison
+        if (searchedOhms > 0) {
+
+            const inventoryOhms = parseOhms(item.value);
+
+            if (
+                inventoryOhms > 0 &&
+                Math.abs(inventoryOhms - searchedOhms) < 0.0001
+            ) {
+                matchesSearch = true;
+            }
+        }
 
         const matchesCategory =
-            selectedCategory === "" ||
+            !selectedCategory ||
             item.category === selectedCategory;
 
         const matchesPackage =
-            selectedPackage === "" ||
+            !selectedPackage ||
             item.package === selectedPackage;
 
         return matchesSearch && matchesCategory && matchesPackage;
@@ -179,23 +241,19 @@ function searchResistors() {
     });
 
     showRecords(filteredData);
-
     updateInventoryCounts(filteredData);
-
 }
 
 
 // =============================================
-// DISPLAY INVENTORY TABLE
+// DISPLAY INVENTORY
 // =============================================
 
 function showRecords(data) {
 
     const recordsBody = document.getElementById("records");
 
-    if (!recordsBody) {
-        return;
-    }
+    if (!recordsBody) return;
 
     recordsBody.innerHTML = "";
 
@@ -208,7 +266,6 @@ function showRecords(data) {
         `;
 
         return;
-
     }
 
     data.forEach(item => {
@@ -241,9 +298,7 @@ function showRecords(data) {
                 cell.appendChild(link);
 
             } else {
-
                 cell.textContent = value || "-";
-
             }
 
             row.appendChild(cell);
@@ -253,38 +308,27 @@ function showRecords(data) {
         recordsBody.appendChild(row);
 
     });
-
 }
 
 
 // =============================================
-// UPDATE INVENTORY COUNTS
+// INVENTORY COUNTS
 // =============================================
 
 function updateInventoryCounts(data) {
 
-    const totalElement = document.getElementById("total");
-    const quantityElement = document.getElementById("quantity");
-    const matchingElement = document.getElementById("matching");
+    const total = document.getElementById("total");
+    const quantity = document.getElementById("quantity");
+    const matching = document.getElementById("matching");
 
-    const totalQuantity = data.reduce((sum, item) => {
+    const totalQuantity = data.reduce(
+        (sum, item) => sum + (Number(item.quantityNumber) || 0),
+        0
+    );
 
-        return sum + (Number(item.quantityNumber) || 0);
-
-    }, 0);
-
-    if (totalElement) {
-        totalElement.innerText = inventory.length;
-    }
-
-    if (quantityElement) {
-        quantityElement.innerText = totalQuantity;
-    }
-
-    if (matchingElement) {
-        matchingElement.innerText = data.length;
-    }
-
+    if (total) total.innerText = inventory.length;
+    if (quantity) quantity.innerText = totalQuantity;
+    if (matching) matching.innerText = data.length;
 }
 
 
@@ -294,32 +338,17 @@ function updateInventoryCounts(data) {
 
 function resetSearch() {
 
-    const searchInput = document.getElementById("search");
-    const categorySelect = document.getElementById("category");
-    const packageSelect = document.getElementById("package");
-
-    if (searchInput) {
-        searchInput.value = "";
-    }
-
-    if (categorySelect) {
-        categorySelect.value = "";
-    }
-
-    if (packageSelect) {
-        packageSelect.value = "";
-    }
+    document.getElementById("search").value = "";
+    document.getElementById("category").value = "";
+    document.getElementById("package").value = "";
 
     showRecords(inventory);
-
     updateInventoryCounts(inventory);
-
 }
 
 
 // =============================================
 // CSV PARSER
-// Supports commas, quotes and new lines
 // =============================================
 
 function parseCSV(text) {
@@ -337,14 +366,10 @@ function parseCSV(text) {
         if (char === '"') {
 
             if (inQuotes && text[i + 1] === '"') {
-
                 field += '"';
                 i++;
-
             } else {
-
                 inQuotes = !inQuotes;
-
             }
 
         } else if (char === "," && !inQuotes) {
@@ -373,9 +398,7 @@ function parseCSV(text) {
         } else {
 
             field += char;
-
         }
-
     }
 
     if (field.length > 0 || row.length > 0) {
@@ -385,11 +408,9 @@ function parseCSV(text) {
         if (row.some(value => value.trim() !== "")) {
             rows.push(row);
         }
-
     }
 
     return rows;
-
 }
 
 
@@ -403,12 +424,11 @@ function normalizeHeader(value) {
         .replace(/^\uFEFF/, "")
         .trim()
         .toLowerCase();
-
 }
 
 
 // =============================================
-// UPLOAD BOM FILE
+// UPLOAD BOM
 // =============================================
 
 async function uploadBOM() {
@@ -417,262 +437,157 @@ async function uploadBOM() {
     const details = document.getElementById("componentDetails");
 
     if (!fileInput || !fileInput.files.length) {
-
         alert("Please select BOM CSV file first.");
         return;
-
     }
 
     if (inventory.length === 0) {
-
-        alert("Inventory is not loaded yet. Please wait and try again.");
+        alert("Inventory is not loaded yet.");
         return;
-
     }
 
     const file = fileInput.files[0];
 
     if (!file.name.toLowerCase().endsWith(".csv")) {
-
         alert("Please upload a CSV file.");
         return;
-
     }
 
-    const reader = new FileReader();
+    try {
 
-    reader.onload = async function (event) {
+        let text = await file.text();
 
-        try {
+        text = text.replace(/^\uFEFF/, "");
 
-            let text = event.target.result;
+        const rows = parseCSV(text);
 
-            text = text.replace(/^\uFEFF/, "");
-
-            const rows = parseCSV(text);
-
-            if (rows.length < 2) {
-
-                alert("BOM file is empty or invalid.");
-                return;
-
-            }
-
-            // Find header row
-            const headerIndex = rows.findIndex(row =>
-                row.some(header =>
-                    normalizeHeader(header) === "reference"
-                )
-            );
-
-            if (headerIndex === -1) {
-
-                alert("Reference column not found in BOM CSV.");
-                return;
-
-            }
-
-            const headers = rows[headerIndex].map(normalizeHeader);
-
-            const referenceIndex = headers.indexOf("reference");
-
-            if (referenceIndex === -1) {
-
-                alert("Reference column not found.");
-                return;
-
-            }
-
-            // Read BOM data
-            bomData = rows.slice(headerIndex + 1).filter(row => {
-
-                return row[referenceIndex] &&
-                    row[referenceIndex].trim() !== "";
-
-            });
-
-            if (bomData.length === 0) {
-
-                alert("No component references found in BOM.");
-                return;
-
-            }
-
-            bomResults = [];
-            currentIndex = 0;
-
-            if (details) {
-                details.innerHTML = "Checking BOM components...";
-            }
-
-            // Check every BOM component
-            for (const row of bomData) {
-
-                const reference = row[referenceIndex].trim();
-
-                try {
-
-                    const result = await checkComponent(reference);
-
-                    bomResults.push({
-
-                        reference: reference,
-
-                        found: result.found === true,
-
-                        records: result.records || []
-
-                    });
-
-                } catch (error) {
-
-                    console.error(
-                        "Error checking component:",
-                        reference,
-                        error
-                    );
-
-                    bomResults.push({
-
-                        reference: reference,
-
-                        found: false,
-
-                        records: []
-
-                    });
-
-                }
-
-            }
-
-            displayBOMResult();
-
-            updateButtons();
-
-            const foundCount = bomResults.filter(item => item.found).length;
-
-            alert(
-                "BOM uploaded successfully!\n" +
-                "Total: " + bomResults.length +
-                "\nFound: " + foundCount +
-                "\nNot Found: " + (bomResults.length - foundCount)
-            );
-
-        } catch (error) {
-
-            console.error("BOM Upload Error:", error);
-
-            if (details) {
-                details.innerText = "Error while reading BOM file.";
-            }
-
-            alert("Error while reading BOM file.");
-
+        if (rows.length < 2) {
+            alert("BOM CSV is empty or invalid.");
+            return;
         }
 
-    };
+        // Find Reference and Value columns
+        const headerIndex = rows.findIndex(row => {
 
-    reader.onerror = function () {
+            const headers = row.map(normalizeHeader);
 
-        alert("Unable to read BOM file.");
-
-    };
-
-    reader.readAsText(file);
-
-}
-
-
-// =============================================
-// CHECK COMPONENT USING JAVA API
-// =============================================
-
-async function checkComponent(reference) {
-
-    const response = await fetch(
-        "/api/component?reference=" +
-        encodeURIComponent(reference)
-    );
-
-    if (!response.ok) {
-
-        throw new Error("Component API error: " + response.status);
-
-    }
-
-    const result = await response.json();
-
-    // First check Java API result
-    if (
-        result.found === true &&
-        result.records &&
-        result.records.length > 0
-    ) {
-
-        return result;
-
-    }
-
-    // If API did not find it, search local inventory by value
-    const searchValue = parseOhms(reference);
-
-    if (searchValue > 0) {
-
-        const matchedRecords = inventory.filter(item => {
-
-            const inventoryValue = parseOhms(item.value);
-
-            return inventoryValue > 0 &&
-                Math.abs(inventoryValue - searchValue) < 0.0001;
+            return headers.includes("reference") &&
+                   headers.includes("value");
 
         });
 
-        if (matchedRecords.length > 0) {
+        if (headerIndex === -1) {
 
-            return {
-                found: true,
-                records: matchedRecords
-            };
+            alert(
+                "BOM CSV must contain both Reference and Value columns."
+            );
 
+            return;
         }
 
+        const headers = rows[headerIndex].map(normalizeHeader);
+
+        const referenceIndex = headers.indexOf("reference");
+        const valueIndex = headers.indexOf("value");
+
+        // Read BOM components
+        bomData = rows.slice(headerIndex + 1)
+            .filter(row =>
+                row[referenceIndex]?.trim() &&
+                row[valueIndex]?.trim()
+            )
+            .map(row => ({
+                reference: row[referenceIndex].trim(),
+                value: row[valueIndex].trim()
+            }));
+
+        if (bomData.length === 0) {
+
+            alert("No valid BOM components found.");
+            return;
+        }
+
+        bomResults = [];
+        currentIndex = 0;
+
+        if (details) {
+            details.innerHTML = "Checking BOM components...";
+        }
+
+        // Match using VALUE only
+        for (const component of bomData) {
+
+            const bomOhms = parseOhms(component.value);
+
+            let matchedRecords = [];
+
+            if (bomOhms > 0) {
+
+                matchedRecords = inventory.filter(item => {
+
+                    const inventoryOhms = parseOhms(item.value);
+
+                    return inventoryOhms > 0 &&
+                        Math.abs(inventoryOhms - bomOhms) < 0.0001;
+
+                });
+            }
+
+            bomResults.push({
+
+                reference: component.reference,
+                value: component.value,
+                found: matchedRecords.length > 0,
+                records: matchedRecords
+
+            });
+        }
+
+        displayBOMResult();
+        updateButtons();
+
+        const foundCount =
+            bomResults.filter(item => item.found).length;
+
+        alert(
+            "BOM uploaded successfully!\n\n" +
+            "Total: " + bomResults.length +
+            "\nFound: " + foundCount +
+            "\nNot Found: " + (bomResults.length - foundCount)
+        );
+
+    } catch (error) {
+
+        console.error("BOM Upload Error:", error);
+
+        if (details) {
+            details.innerText = "Error while reading BOM file.";
+        }
+
+        alert("Error while reading BOM file.");
     }
-
-    return {
-        found: false,
-        records: []
-    };
-
 }
 
 
 // =============================================
-// DISPLAY BOM COMPONENT DETAILS
+// DISPLAY BOM RESULT
 // =============================================
 
 function displayBOMResult() {
 
     const details = document.getElementById("componentDetails");
 
-    if (!details) {
-        return;
-    }
+    if (!details) return;
 
     if (bomResults.length === 0) {
-
         details.innerHTML = "No BOM components available.";
-        return;
-
-    }
-
-    if (currentIndex < 0 || currentIndex >= bomResults.length) {
         return;
     }
 
     const component = bomResults[currentIndex];
 
     let html = `
+
         <div class="bom-result">
 
             <h3>
@@ -682,62 +597,67 @@ function displayBOMResult() {
             <h4>
                 Reference: ${escapeHTML(component.reference)}
             </h4>
+
+            <h4>
+                BOM Value: ${escapeHTML(component.value)}
+            </h4>
+
     `;
 
     if (!component.found || component.records.length === 0) {
 
         html += `
+
             <div class="not-found">
 
                 <h2>FILE NOT FOUND</h2>
 
                 <p>
-                    Component ${escapeHTML(component.reference)}
+                    Value ${escapeHTML(component.value)}
                     is not available in Inventory CSV.
                 </p>
 
             </div>
+
         `;
 
     } else {
 
         html += `
+
             <h3>Component Found</h3>
 
-            <table border="1" cellpadding="8" cellspacing="0">
+            <div class="table-container">
 
-                <thead>
+                <table>
 
-                    <tr>
-                        <th>Unique Code</th>
-                        <th>Category</th>
-                        <th>Package</th>
-                        <th>Value</th>
-                        <th>Location</th>
-                        <th>Quantity</th>
-                        <th>Datasheet</th>
-                    </tr>
+                    <thead>
+                        <tr>
+                            <th>Unique Code</th>
+                            <th>Category</th>
+                            <th>Package</th>
+                            <th>Value</th>
+                            <th>Location</th>
+                            <th>Quantity</th>
+                            <th>Datasheet</th>
+                        </tr>
+                    </thead>
 
-                </thead>
+                    <tbody>
 
-                <tbody>
         `;
 
         component.records.forEach(item => {
 
             html += `
+
                 <tr>
 
                     <td>${escapeHTML(item.uniqueCode)}</td>
-
                     <td>${escapeHTML(item.category)}</td>
-
                     <td>${escapeHTML(item.package)}</td>
-
                     <td>${escapeHTML(item.value)}</td>
-
                     <td>${escapeHTML(item.location)}</td>
-
                     <td>${escapeHTML(item.quantity)}</td>
 
                     <td>
@@ -745,28 +665,33 @@ function displayBOMResult() {
                             item.datasheetUrl
                             ? `<a href="${escapeHTML(item.datasheetUrl)}"
                                  target="_blank"
-                                 rel="noopener noreferrer">Open Datasheet</a>`
+                                 rel="noopener noreferrer">
+                                 Open Datasheet
+                               </a>`
                             : "-"
                         }
                     </td>
 
                 </tr>
+
             `;
 
         });
 
         html += `
-                </tbody>
 
-            </table>
+                    </tbody>
+
+                </table>
+
+            </div>
+
         `;
-
     }
 
     html += `</div>`;
 
     details.innerHTML = html;
-
 }
 
 
@@ -776,22 +701,18 @@ function displayBOMResult() {
 
 function escapeHTML(value) {
 
-    return String(value ?? "").replace(/[&<>"']/g, function (char) {
+    return String(value ?? "").replace(/[&<>"']/g, char => {
 
         const entities = {
-
             "&": "&amp;",
             "<": "&lt;",
             ">": "&gt;",
             '"': "&quot;",
             "'": "&#39;"
-
         };
 
         return entities[char];
-
     });
-
 }
 
 
@@ -806,11 +727,8 @@ function nextButton() {
         currentIndex++;
 
         displayBOMResult();
-
         updateButtons();
-
     }
-
 }
 
 
@@ -825,11 +743,8 @@ function previousButton() {
         currentIndex--;
 
         displayBOMResult();
-
         updateButtons();
-
     }
-
 }
 
 
@@ -842,9 +757,7 @@ function updateButtons() {
     const nextBtn = document.getElementById("nextBtn");
     const previousBtn = document.getElementById("previousBtn");
 
-    if (!nextBtn || !previousBtn) {
-        return;
-    }
+    if (!nextBtn || !previousBtn) return;
 
     nextBtn.disabled =
         bomResults.length === 0 ||
@@ -853,7 +766,6 @@ function updateButtons() {
     previousBtn.disabled =
         bomResults.length === 0 ||
         currentIndex <= 0;
-
 }
 
 
@@ -870,80 +782,10 @@ function resetBOM() {
     const fileInput = document.getElementById("bomFile");
     const details = document.getElementById("componentDetails");
 
-    if (fileInput) {
-        fileInput.value = "";
-    }
+    if (fileInput) fileInput.value = "";
 
-    if (details) {
-        details.innerHTML = "";
-    }
+    if (details) details.innerHTML = "";
 
     updateButtons();
-
-}
-
-
-// =============================================
-// OHMS VALUE CONVERSION
-// =============================================
-
-function parseOhms(value) {
-
-    if (value === null || value === undefined) {
-        return 0;
-    }
-
-    let text = String(value)
-        .toUpperCase()
-        .trim()
-        .replace(/Ω|OHMS?|OHM/g, "")
-        .replace(/\s/g, "")
-        .replace(/,/g, "")
-        .replace(/%/g, "");
-
-    // Remove tolerance suffix
-    text = text.replace(/[+-]\d+(\.\d+)?$/, "");
-
-    // Handle 4K7, 4R7, 1M5
-    const specialMatch = text.match(/^(\d+)([RKM])(\d+)$/);
-
-    if (specialMatch) {
-
-        const first = Number(specialMatch[1]);
-        const last = Number(specialMatch[3]);
-
-        const multiplier = {
-            R: 1,
-            K: 1000,
-            M: 1000000
-        }[specialMatch[2]];
-
-        return (
-            first +
-            last / Math.pow(10, specialMatch[3].length)
-        ) * multiplier;
-
-    }
-
-    // Handle 470R, 4.7K, 1M, 470
-    const normalMatch = text.match(/^(\d*\.?\d+)([RKM]?)$/);
-
-    if (normalMatch) {
-
-        const number = Number(normalMatch[1]);
-
-        const multiplier = {
-            "": 1,
-            R: 1,
-            K: 1000,
-            M: 1000000
-        }[normalMatch[2]];
-
-        return number * multiplier;
-
-    }
-
-    return 0;
-
 }
 
