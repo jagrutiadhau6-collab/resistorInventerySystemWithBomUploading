@@ -5,11 +5,11 @@ import java.net.*;
 import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.regex.*;
 
 public class demo {
 
-    static String CSV_FILE =
-        "Electronics Lab Inventory - Resistor.csv";
+    static String CSV_FILE = "Electronics Lab Inventory - Resistor.csv";
 
     public static void main(String[] args) throws Exception {
 
@@ -17,96 +17,56 @@ public class demo {
             new InetSocketAddress("127.0.0.1", 0), 0
         );
 
-        // HTML
-        server.createContext("/", exchange ->
-            sendFile(exchange, "index.html", "text/html")
+        server.createContext("/", e ->
+            sendFile(e, "index.html", "text/html")
         );
 
-        // CSS
-        server.createContext("/style.css", exchange ->
-            sendFile(exchange, "style.css", "text/css")
+        server.createContext("/style.css", e ->
+            sendFile(e, "style.css", "text/css")
         );
 
-        // JavaScript
-        server.createContext("/script.js", exchange ->
-            sendFile(exchange, "script.js", "application/javascript")
+        server.createContext("/script.js", e ->
+            sendFile(e, "script.js", "application/javascript")
         );
 
-
-        // =====================================
         // INVENTORY API
-        // =====================================
-
-        server.createContext("/api/inventory", exchange -> {
+        server.createContext("/api/inventory", e -> {
 
             try {
 
                 List<String[]> records = readCSV();
 
-                System.out.println(
-                    "Total Records: " + records.size()
-                );
-
                 StringBuilder json = new StringBuilder("[");
 
                 for (int i = 0; i < records.size(); i++) {
 
-                    String[] r = records.get(i);
+                    if (i > 0) json.append(",");
 
-                    if (i > 0) {
-                        json.append(",");
-                    }
-
-                    json.append("{")
-                        .append("\"uniqueCode\":").append(jsonText(r[0])).append(",")
-                        .append("\"category\":").append(jsonText(r[1])).append(",")
-                        .append("\"package\":").append(jsonText(r[2])).append(",")
-                        .append("\"value\":").append(jsonText(r[3])).append(",")
-                        .append("\"location\":").append(jsonText(r[4])).append(",")
-                        .append("\"quantity\":").append(jsonText(r[5])).append(",")
-                        .append("\"quantityNumber\":").append(number(r[5])).append(",")
-                        .append("\"datasheetUrl\":").append(jsonText(r[6]))
-                        .append("}");
+                    json.append(recordJSON(records.get(i)));
 
                 }
 
                 json.append("]");
 
-                sendText(
-                    exchange,
-                    json.toString(),
-                    "application/json; charset=UTF-8",
-                    200
-                );
+                sendText(e, json.toString(), 200);
 
-            }
+            } catch (Exception ex) {
 
-            catch (Exception e) {
+                ex.printStackTrace();
 
-                e.printStackTrace();
-
-                sendText(
-                    exchange,
-                    "{\"error\":\"Unable to read CSV file\"}",
-                    "application/json; charset=UTF-8",
-                    500
-                );
+                sendText(e,
+                    "{\"error\":\"Unable to read inventory\"}", 500);
 
             }
 
         });
 
-
-        // =====================================
-        // BOM COMPONENT SEARCH API
-        // =====================================
-
-        server.createContext("/api/component", exchange -> {
+        // COMPONENT SEARCH API
+        server.createContext("/api/component", e -> {
 
             try {
 
-                String query =
-                    exchange.getRequestURI().getRawQuery();
+                String query = e.getRequestURI().getRawQuery();
 
                 String reference = "";
 
@@ -120,8 +80,7 @@ public class demo {
                             parts[0].equals("reference")) {
 
                             reference = URLDecoder.decode(
-                                parts[1],
-                                StandardCharsets.UTF_8
+                                parts[1], StandardCharsets.UTF_8
                             );
 
                         }
@@ -134,12 +93,8 @@ public class demo {
 
                 if (reference.isEmpty()) {
 
-                    sendText(
-                        exchange,
-                        "{\"found\":false,\"records\":[]}",
-                        "application/json; charset=UTF-8",
-                        400
-                    );
+                    sendText(e,
+                        "{\"found\":false,\"records\":[]}", 400);
 
                     return;
 
@@ -147,81 +102,60 @@ public class demo {
 
                 List<String[]> records = readCSV();
 
-                StringBuilder json = new StringBuilder();
+                double searchValue = parseOhms(reference);
 
-                json.append("{\"found\":");
+                List<String> matches = new ArrayList<>();
 
-                boolean found = false;
-
-                List<String> matchedJSON = new ArrayList<>();
-
-                // Search Unique Code in inventory
                 for (String[] r : records) {
 
-                    String uniqueCode = r[0].trim();
+                    String code = r[0].trim();
+                    String value = r[3].trim();
 
-                    if (uniqueCode.equalsIgnoreCase(reference)) {
+                    boolean codeMatch =
+                        code.equalsIgnoreCase(reference);
 
-                        found = true;
+                    double inventoryValue = parseOhms(value);
 
-                        StringBuilder record = new StringBuilder();
+                    boolean valueMatch =
+                        !Double.isNaN(searchValue) &&
+                        !Double.isNaN(inventoryValue) &&
+                        Math.abs(searchValue - inventoryValue) < 0.000001;
 
-                        record.append("{")
-                            .append("\"uniqueCode\":").append(jsonText(r[0])).append(",")
-                            .append("\"category\":").append(jsonText(r[1])).append(",")
-                            .append("\"package\":").append(jsonText(r[2])).append(",")
-                            .append("\"value\":").append(jsonText(r[3])).append(",")
-                            .append("\"location\":").append(jsonText(r[4])).append(",")
-                            .append("\"quantity\":").append(jsonText(r[5])).append(",")
-                            .append("\"quantityNumber\":").append(number(r[5])).append(",")
-                            .append("\"datasheetUrl\":").append(jsonText(r[6]))
-                            .append("}");
+                    if (codeMatch || valueMatch) {
 
-                        matchedJSON.add(record.toString());
+                        matches.add(recordJSON(r));
 
                     }
 
                 }
 
-                json.append(found).append(",\"records\":[");
+                boolean found = !matches.isEmpty();
 
-                json.append(String.join(",", matchedJSON));
-
-                json.append("]}");
+                String json =
+                    "{\"found\":" + found +
+                    ",\"records\":[" +
+                    String.join(",", matches) +
+                    "]}";
 
                 System.out.println(
-                    "Searching Reference: " + reference +
-                    " | Found: " + found
+                    "Search: " + reference +
+                    " | Converted: " + searchValue +
+                    " | Matches: " + matches.size()
                 );
 
-                sendText(
-                    exchange,
-                    json.toString(),
-                    "application/json; charset=UTF-8",
-                    200
-                );
+                sendText(e, json, 200);
 
-            }
+            } catch (Exception ex) {
 
-            catch (Exception e) {
+                ex.printStackTrace();
 
-                e.printStackTrace();
-
-                sendText(
-                    exchange,
+                sendText(e,
                     "{\"found\":false,\"records\":[],\"error\":\"Search failed\"}",
-                    "application/json; charset=UTF-8",
-                    500
-                );
+                    500);
 
             }
 
         });
-
-
-        // =====================================
-        // START SERVER
-        // =====================================
 
         server.start();
 
@@ -234,11 +168,23 @@ public class demo {
 
     }
 
+    // RECORD JSON
+    static String recordJSON(String[] r) {
 
-    // =====================================
-    // READ INVENTORY CSV
-    // =====================================
+        return "{"
+            + "\"uniqueCode\":" + jsonText(r[0]) + ","
+            + "\"category\":" + jsonText(r[1]) + ","
+            + "\"package\":" + jsonText(r[2]) + ","
+            + "\"value\":" + jsonText(r[3]) + ","
+            + "\"location\":" + jsonText(r[4]) + ","
+            + "\"quantity\":" + jsonText(r[5]) + ","
+            + "\"quantityNumber\":" + number(r[5]) + ","
+            + "\"datasheetUrl\":" + jsonText(r[6])
+            + "}";
 
+    }
+
+    // READ CSV
     static List<String[]> readCSV() throws IOException {
 
         String csv = Files.readString(
@@ -256,7 +202,6 @@ public class demo {
 
         int headerRow = -1;
 
-        // Find header row
         for (int i = 0; i < rows.size(); i++) {
 
             String[] row = rows.get(i);
@@ -275,17 +220,15 @@ public class demo {
             }
 
             if (current.containsKey("unique code")
-                    && current.containsKey("category")
-                    && current.containsKey("package")
-                    && current.containsKey("value")
-                    && current.containsKey("location")
-                    && current.containsKey("quantity")
-                    && current.containsKey("datasheet url")) {
+                && current.containsKey("category")
+                && current.containsKey("package")
+                && current.containsKey("value")
+                && current.containsKey("location")
+                && current.containsKey("quantity")
+                && current.containsKey("datasheet url")) {
 
                 headerRow = i;
-
                 columns = current;
-
                 break;
 
             }
@@ -293,9 +236,7 @@ public class demo {
         }
 
         if (headerRow == -1) {
-
             throw new IOException("CSV headings not found");
-
         }
 
         List<String[]> records = new ArrayList<>();
@@ -326,11 +267,7 @@ public class demo {
 
     }
 
-
-    // =====================================
     // GET COLUMN
-    // =====================================
-
     static String getColumn(
         String[] row,
         Map<String, Integer> columns,
@@ -340,24 +277,18 @@ public class demo {
         int index = columns.getOrDefault(name, -1);
 
         if (index >= 0 && index < row.length) {
-            return row[index];
+            return row[index].trim();
         }
 
         return "";
 
     }
 
-
-    // =====================================
     // CSV PARSER
-    // =====================================
-
     static List<String[]> parseCSV(String csv) {
 
         List<String[]> rows = new ArrayList<>();
-
         List<String> row = new ArrayList<>();
-
         StringBuilder field = new StringBuilder();
 
         boolean inQuotes = false;
@@ -368,12 +299,11 @@ public class demo {
 
             if (c == '"') {
 
-                if (inQuotes
-                        && i + 1 < csv.length()
-                        && csv.charAt(i + 1) == '"') {
+                if (inQuotes &&
+                    i + 1 < csv.length() &&
+                    csv.charAt(i + 1) == '"') {
 
                     field.append('"');
-
                     i++;
 
                 } else {
@@ -387,7 +317,6 @@ public class demo {
             else if (c == ',' && !inQuotes) {
 
                 row.add(field.toString());
-
                 field.setLength(0);
 
             }
@@ -395,16 +324,14 @@ public class demo {
             else if ((c == '\n' || c == '\r') && !inQuotes) {
 
                 row.add(field.toString());
-
-                field.setLength(0);
-
                 rows.add(row.toArray(new String[0]));
 
                 row = new ArrayList<>();
+                field.setLength(0);
 
-                if (c == '\r'
-                        && i + 1 < csv.length()
-                        && csv.charAt(i + 1) == '\n') {
+                if (c == '\r' &&
+                    i + 1 < csv.length() &&
+                    csv.charAt(i + 1) == '\n') {
 
                     i++;
 
@@ -423,7 +350,6 @@ public class demo {
         if (field.length() > 0 || !row.isEmpty()) {
 
             row.add(field.toString());
-
             rows.add(row.toArray(new String[0]));
 
         }
@@ -432,11 +358,7 @@ public class demo {
 
     }
 
-
-    // =====================================
-    // CHECK EMPTY ROW
-    // =====================================
-
+    // EMPTY ROW
     static boolean isEmptyRow(String[] row) {
 
         for (String item : row) {
@@ -451,11 +373,7 @@ public class demo {
 
     }
 
-
-    // =====================================
-    // QUANTITY NUMBER
-    // =====================================
-
+    // QUANTITY
     static int number(String value) {
 
         try {
@@ -470,65 +388,95 @@ public class demo {
 
     }
 
+    // OHMS CONVERSION
+    static double parseOhms(String value) {
 
-    // =====================================
-    // JSON CONVERSION
-    // =====================================
+        if (value == null || value.trim().isEmpty()) {
+            return Double.NaN;
+        }
 
+        String text = value.toUpperCase(Locale.ROOT)
+            .trim()
+            .replace("OHMS", "")
+            .replace("OHM", "")
+            .replace("Ω", "")
+            .replaceAll("\\s+", "");
+
+        if (text.matches("0E(?:0)?")) {
+            return 0;
+        }
+
+        Matcher m = Pattern.compile(
+            "^([0-9]+(?:\\.[0-9]+)?)([RKM]?)([0-9]*)$"
+        ).matcher(text);
+
+        if (!m.matches()) {
+            return Double.NaN;
+        }
+
+        try {
+
+            double base = Double.parseDouble(m.group(1));
+
+            String suffix = m.group(2);
+            String decimal = m.group(3);
+
+            double multiplier = 1;
+
+            if (suffix.equals("K")) multiplier = 1000;
+            if (suffix.equals("M")) multiplier = 1000000;
+
+            if (suffix.equals("R") && !decimal.isEmpty()) {
+
+                return base + Double.parseDouble(decimal)
+                    / Math.pow(10, decimal.length());
+
+            }
+
+            double result = base * multiplier;
+
+            if (!decimal.isEmpty()) {
+
+                result += Double.parseDouble(decimal)
+                    * multiplier / Math.pow(10, decimal.length());
+
+            }
+
+            return result;
+
+        } catch (Exception e) {
+
+            return Double.NaN;
+
+        }
+
+    }
+
+    // JSON TEXT
     static String jsonText(String value) {
 
-        if (value == null) {
-            value = "";
-        }
+        if (value == null) value = "";
 
         StringBuilder result = new StringBuilder("\"");
 
-        for (int i = 0; i < value.length(); i++) {
-
-            char c = value.charAt(i);
+        for (char c : value.toCharArray()) {
 
             switch (c) {
 
-                case '"':
-                    result.append("\\\"");
-                    break;
-
-                case '\\':
-                    result.append("\\\\");
-                    break;
-
-                case '\n':
-                    result.append("\\n");
-                    break;
-
-                case '\r':
-                    result.append("\\r");
-                    break;
-
-                case '\t':
-                    result.append("\\t");
-                    break;
-
-                case '\b':
-                    result.append("\\b");
-                    break;
-
-                case '\f':
-                    result.append("\\f");
-                    break;
+                case '"': result.append("\\\""); break;
+                case '\\': result.append("\\\\"); break;
+                case '\n': result.append("\\n"); break;
+                case '\r': result.append("\\r"); break;
+                case '\t': result.append("\\t"); break;
+                case '\b': result.append("\\b"); break;
+                case '\f': result.append("\\f"); break;
 
                 default:
 
                     if (c < 32) {
-
-                        result.append(
-                            String.format("\\u%04x", (int) c)
-                        );
-
+                        result.append(String.format("\\u%04x", (int)c));
                     } else {
-
                         result.append(c);
-
                     }
 
             }
@@ -541,11 +489,7 @@ public class demo {
 
     }
 
-
-    // =====================================
     // SEND FILE
-    // =====================================
-
     static void sendFile(
         HttpExchange exchange,
         String fileName,
@@ -555,29 +499,21 @@ public class demo {
         byte[] data = Files.readAllBytes(Path.of(fileName));
 
         exchange.getResponseHeaders().set(
-            "Content-Type",
-            type + "; charset=UTF-8"
+            "Content-Type", type + "; charset=UTF-8"
         );
 
         exchange.sendResponseHeaders(200, data.length);
 
         try (OutputStream out = exchange.getResponseBody()) {
-
             out.write(data);
-
         }
 
     }
 
-
-    // =====================================
     // SEND RESPONSE
-    // =====================================
-
     static void sendText(
         HttpExchange exchange,
         String text,
-        String type,
         int status
     ) throws IOException {
 
@@ -585,19 +521,20 @@ public class demo {
 
         exchange.getResponseHeaders().set(
             "Content-Type",
-            type
+            "application/json; charset=UTF-8"
         );
 
         exchange.sendResponseHeaders(status, data.length);
 
         try (OutputStream out = exchange.getResponseBody()) {
-
             out.write(data);
-
         }
 
     }
 
 }
+
+
+
 
 

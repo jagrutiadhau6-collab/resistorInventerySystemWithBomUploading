@@ -4,10 +4,8 @@
 // =============================================
 
 let inventory = [];
-
 let bomData = [];
 let bomResults = [];
-
 let currentIndex = 0;
 
 
@@ -62,9 +60,7 @@ async function loadData() {
 
         updateInventoryCounts(inventory);
 
-    }
-
-    catch (error) {
+    } catch (error) {
 
         console.error("Inventory Error:", error);
 
@@ -332,7 +328,6 @@ function parseCSV(text) {
 
     let row = [];
     let field = "";
-
     let inQuotes = false;
 
     for (let i = 0; i < text.length; i++) {
@@ -341,10 +336,7 @@ function parseCSV(text) {
 
         if (char === '"') {
 
-            if (
-                inQuotes &&
-                text[i + 1] === '"'
-            ) {
+            if (inQuotes && text[i + 1] === '"') {
 
                 field += '"';
                 i++;
@@ -355,16 +347,12 @@ function parseCSV(text) {
 
             }
 
-        }
-
-        else if (char === "," && !inQuotes) {
+        } else if (char === "," && !inQuotes) {
 
             row.push(field);
             field = "";
 
-        }
-
-        else if (
+        } else if (
             (char === "\n" || char === "\r") &&
             !inQuotes
         ) {
@@ -378,16 +366,11 @@ function parseCSV(text) {
             row = [];
             field = "";
 
-            if (
-                char === "\r" &&
-                text[i + 1] === "\n"
-            ) {
+            if (char === "\r" && text[i + 1] === "\n") {
                 i++;
             }
 
-        }
-
-        else {
+        } else {
 
             field += char;
 
@@ -411,19 +394,31 @@ function parseCSV(text) {
 
 
 // =============================================
+// NORMALIZE HEADER
+// =============================================
+
+function normalizeHeader(value) {
+
+    return String(value || "")
+        .replace(/^\uFEFF/, "")
+        .trim()
+        .toLowerCase();
+
+}
+
+
+// =============================================
 // UPLOAD BOM FILE
 // =============================================
 
 async function uploadBOM() {
 
     const fileInput = document.getElementById("bomFile");
-
     const details = document.getElementById("componentDetails");
 
     if (!fileInput || !fileInput.files.length) {
 
         alert("Please select BOM CSV file first.");
-
         return;
 
     }
@@ -431,12 +426,18 @@ async function uploadBOM() {
     if (inventory.length === 0) {
 
         alert("Inventory is not loaded yet. Please wait and try again.");
-
         return;
 
     }
 
     const file = fileInput.files[0];
+
+    if (!file.name.toLowerCase().endsWith(".csv")) {
+
+        alert("Please upload a CSV file.");
+        return;
+
+    }
 
     const reader = new FileReader();
 
@@ -446,7 +447,6 @@ async function uploadBOM() {
 
             let text = event.target.result;
 
-            // Remove UTF-8 BOM
             text = text.replace(/^\uFEFF/, "");
 
             const rows = parseCSV(text);
@@ -454,28 +454,37 @@ async function uploadBOM() {
             if (rows.length < 2) {
 
                 alert("BOM file is empty or invalid.");
-
                 return;
 
             }
 
             // Find header row
-            const headers = rows[0].map(header =>
-                header.trim().replace(/^\uFEFF/, "").toLowerCase()
+            const headerIndex = rows.findIndex(row =>
+                row.some(header =>
+                    normalizeHeader(header) === "reference"
+                )
             );
+
+            if (headerIndex === -1) {
+
+                alert("Reference column not found in BOM CSV.");
+                return;
+
+            }
+
+            const headers = rows[headerIndex].map(normalizeHeader);
 
             const referenceIndex = headers.indexOf("reference");
 
             if (referenceIndex === -1) {
 
-                alert("Reference column not found in BOM CSV.");
-
+                alert("Reference column not found.");
                 return;
 
             }
 
-            // Read BOM references
-            bomData = rows.slice(1).filter(row => {
+            // Read BOM data
+            bomData = rows.slice(headerIndex + 1).filter(row => {
 
                 return row[referenceIndex] &&
                     row[referenceIndex].trim() !== "";
@@ -485,19 +494,18 @@ async function uploadBOM() {
             if (bomData.length === 0) {
 
                 alert("No component references found in BOM.");
-
                 return;
 
             }
 
-            // Clear old results
             bomResults = [];
-
             currentIndex = 0;
 
-            details.innerHTML = "Checking BOM components...";
+            if (details) {
+                details.innerHTML = "Checking BOM components...";
+            }
 
-            // Search each BOM reference in Java inventory API
+            // Check every BOM component
             for (const row of bomData) {
 
                 const reference = row[referenceIndex].trim();
@@ -510,15 +518,13 @@ async function uploadBOM() {
 
                         reference: reference,
 
-                        found: result.found,
+                        found: result.found === true,
 
                         records: result.records || []
 
                     });
 
-                }
-
-                catch (error) {
+                } catch (error) {
 
                     console.error(
                         "Error checking component:",
@@ -540,21 +546,28 @@ async function uploadBOM() {
 
             }
 
-            // Display first component
             displayBOMResult();
 
             updateButtons();
 
-            alert("BOM uploaded and checked successfully!");
+            const foundCount = bomResults.filter(item => item.found).length;
 
-        }
+            alert(
+                "BOM uploaded successfully!\n" +
+                "Total: " + bomResults.length +
+                "\nFound: " + foundCount +
+                "\nNot Found: " + (bomResults.length - foundCount)
+            );
 
-        catch (error) {
+        } catch (error) {
 
             console.error("BOM Upload Error:", error);
 
-            details.innerText =
-                "Error while reading BOM file.";
+            if (details) {
+                details.innerText = "Error while reading BOM file.";
+            }
+
+            alert("Error while reading BOM file.");
 
         }
 
@@ -588,7 +601,48 @@ async function checkComponent(reference) {
 
     }
 
-    return await response.json();
+    const result = await response.json();
+
+    // First check Java API result
+    if (
+        result.found === true &&
+        result.records &&
+        result.records.length > 0
+    ) {
+
+        return result;
+
+    }
+
+    // If API did not find it, search local inventory by value
+    const searchValue = parseOhms(reference);
+
+    if (searchValue > 0) {
+
+        const matchedRecords = inventory.filter(item => {
+
+            const inventoryValue = parseOhms(item.value);
+
+            return inventoryValue > 0 &&
+                Math.abs(inventoryValue - searchValue) < 0.0001;
+
+        });
+
+        if (matchedRecords.length > 0) {
+
+            return {
+                found: true,
+                records: matchedRecords
+            };
+
+        }
+
+    }
+
+    return {
+        found: false,
+        records: []
+    };
 
 }
 
@@ -608,15 +662,11 @@ function displayBOMResult() {
     if (bomResults.length === 0) {
 
         details.innerHTML = "No BOM components available.";
-
         return;
 
     }
 
-    if (
-        currentIndex < 0 ||
-        currentIndex >= bomResults.length
-    ) {
+    if (currentIndex < 0 || currentIndex >= bomResults.length) {
         return;
     }
 
@@ -634,23 +684,22 @@ function displayBOMResult() {
             </h4>
     `;
 
-    // If component is not found
     if (!component.found || component.records.length === 0) {
 
         html += `
             <div class="not-found">
+
                 <h2>FILE NOT FOUND</h2>
+
                 <p>
                     Component ${escapeHTML(component.reference)}
                     is not available in Inventory CSV.
                 </p>
+
             </div>
         `;
 
-    }
-
-    // If component is found
-    else {
+    } else {
 
         html += `
             <h3>Component Found</h3>
@@ -658,6 +707,7 @@ function displayBOMResult() {
             <table border="1" cellpadding="8" cellspacing="0">
 
                 <thead>
+
                     <tr>
                         <th>Unique Code</th>
                         <th>Category</th>
@@ -667,6 +717,7 @@ function displayBOMResult() {
                         <th>Quantity</th>
                         <th>Datasheet</th>
                     </tr>
+
                 </thead>
 
                 <tbody>
@@ -789,7 +840,6 @@ function previousButton() {
 function updateButtons() {
 
     const nextBtn = document.getElementById("nextBtn");
-
     const previousBtn = document.getElementById("previousBtn");
 
     if (!nextBtn || !previousBtn) {
@@ -814,13 +864,10 @@ function updateButtons() {
 function resetBOM() {
 
     bomData = [];
-
     bomResults = [];
-
     currentIndex = 0;
 
     const fileInput = document.getElementById("bomFile");
-
     const details = document.getElementById("componentDetails");
 
     if (fileInput) {
@@ -842,36 +889,61 @@ function resetBOM() {
 
 function parseOhms(value) {
 
-    if (!value) {
+    if (value === null || value === undefined) {
         return 0;
     }
 
     let text = String(value)
-        .trim()
         .toUpperCase()
-        .replace(/Ω/g, "")
-        .replace(/\s/g, "");
+        .trim()
+        .replace(/Ω|OHMS?|OHM/g, "")
+        .replace(/\s/g, "")
+        .replace(/,/g, "")
+        .replace(/%/g, "");
 
-    let multiplier = 1;
+    // Remove tolerance suffix
+    text = text.replace(/[+-]\d+(\.\d+)?$/, "");
 
-    if (text.endsWith("K")) {
+    // Handle 4K7, 4R7, 1M5
+    const specialMatch = text.match(/^(\d+)([RKM])(\d+)$/);
 
-        multiplier = 1000;
-        text = text.slice(0, -1);
+    if (specialMatch) {
+
+        const first = Number(specialMatch[1]);
+        const last = Number(specialMatch[3]);
+
+        const multiplier = {
+            R: 1,
+            K: 1000,
+            M: 1000000
+        }[specialMatch[2]];
+
+        return (
+            first +
+            last / Math.pow(10, specialMatch[3].length)
+        ) * multiplier;
 
     }
 
-    else if (text.endsWith("M")) {
+    // Handle 470R, 4.7K, 1M, 470
+    const normalMatch = text.match(/^(\d*\.?\d+)([RKM]?)$/);
 
-        multiplier = 1000000;
-        text = text.slice(0, -1);
+    if (normalMatch) {
+
+        const number = Number(normalMatch[1]);
+
+        const multiplier = {
+            "": 1,
+            R: 1,
+            K: 1000,
+            M: 1000000
+        }[normalMatch[2]];
+
+        return number * multiplier;
 
     }
 
-    const numberValue = parseFloat(text);
-
-    return isNaN(numberValue)
-        ? 0
-        : numberValue * multiplier;
+    return 0;
 
 }
+
