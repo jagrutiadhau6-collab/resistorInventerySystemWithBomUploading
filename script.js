@@ -24,6 +24,10 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("package")
         ?.addEventListener("change", searchResistors);
 
+    // BOM PACKAGE DROPDOWN EVENT
+    document.getElementById("bomPackage")
+        ?.addEventListener("change", displayBOMResult);
+
     loadData();
 
     updateButtons();
@@ -79,42 +83,82 @@ function loadDropdowns() {
 
     const categorySelect = document.getElementById("category");
     const packageSelect = document.getElementById("package");
+    const bomPackageSelect = document.getElementById("bomPackage");
 
-    if (!categorySelect || !packageSelect) return;
-
+    // Get unique categories and packages from Inventory CSV
     const categories = [
-        ...new Set(inventory.map(item => item.category)
-            .filter(Boolean))
-    ];
+        ...new Set(
+            inventory
+                .map(item => String(item.category || "").trim())
+                .filter(Boolean)
+        )
+    ].sort((a, b) =>
+        a.localeCompare(b, undefined, { sensitivity: "base" })
+    );
 
     const packages = [
-        ...new Set(inventory.map(item => item.package)
-            .filter(Boolean))
-    ];
+        ...new Set(
+            inventory
+                .map(item => String(item.package || "").trim())
+                .filter(Boolean)
+        )
+    ].sort((a, b) =>
+        a.localeCompare(b, undefined, {
+            numeric: true,
+            sensitivity: "base"
+        })
+    );
 
-    categorySelect.innerHTML =
-        '<option value="">All Categories</option>';
+    // CATEGORY DROPDOWN
+    if (categorySelect) {
 
-    packageSelect.innerHTML =
-        '<option value="">All Packages</option>';
+        categorySelect.innerHTML =
+            '<option value="">All Categories</option>';
 
-    categories.sort().forEach(value => {
+        categories.forEach(value => {
 
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = value;
-        categorySelect.appendChild(option);
+            const option = document.createElement("option");
 
-    });
+            option.value = value;
+            option.textContent = value;
 
-    packages.sort().forEach(value => {
+            categorySelect.appendChild(option);
+        });
+    }
 
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = value;
-        packageSelect.appendChild(option);
+    // INVENTORY PACKAGE DROPDOWN
+    if (packageSelect) {
 
-    });
+        packageSelect.innerHTML =
+            '<option value="">All Packages</option>';
+
+        packages.forEach(value => {
+
+            const option = document.createElement("option");
+
+            option.value = value;
+            option.textContent = value;
+
+            packageSelect.appendChild(option);
+        });
+    }
+
+    // BOM PACKAGE DROPDOWN
+    if (bomPackageSelect) {
+
+        bomPackageSelect.innerHTML =
+            '<option value="">All Packages</option>';
+
+        packages.forEach(value => {
+
+            const option = document.createElement("option");
+
+            option.value = value;
+            option.textContent = value;
+
+            bomPackageSelect.appendChild(option);
+        });
+    }
 }
 
 
@@ -586,6 +630,17 @@ function displayBOMResult() {
 
     const component = bomResults[currentIndex];
 
+    // Filter this BOM value's inventory matches by selected package
+    const selectedPackage =
+        document.getElementById("bomPackage")?.value || "";
+
+    const filteredRecords = selectedPackage
+        ? component.records.filter(item =>
+            String(item.package || "").trim().toLowerCase() ===
+            selectedPackage.trim().toLowerCase()
+        )
+        : component.records;
+
     let html = `
 
         <div class="bom-result">
@@ -602,19 +657,31 @@ function displayBOMResult() {
                 BOM Value: ${escapeHTML(component.value)}
             </h4>
 
+            <h4>
+                Selected Package: ${selectedPackage
+                    ? escapeHTML(selectedPackage)
+                    : "All Packages"}
+            </h4>
+
     `;
 
-    if (!component.found || component.records.length === 0) {
+    if (filteredRecords.length === 0) {
 
         html += `
 
             <div class="not-found">
 
-                <h2>FILE NOT FOUND</h2>
+                <h2>${component.records.length > 0
+                    ? "PACKAGE NOT FOUND"
+                    : "FILE NOT FOUND"}</h2>
 
                 <p>
-                    Value ${escapeHTML(component.value)}
-                    is not available in Inventory CSV.
+                    ${
+                        component.records.length > 0
+                        ? "No inventory record for this BOM value was found in the selected package."
+                        : "Value " + escapeHTML(component.value) +
+                          " is not available in Inventory CSV."
+                    }
                 </p>
 
             </div>
@@ -647,7 +714,7 @@ function displayBOMResult() {
 
         `;
 
-        component.records.forEach(item => {
+        filteredRecords.forEach(item => {
 
             html += `
 
@@ -786,6 +853,12 @@ function resetBOM() {
 
     if (details) details.innerHTML = "";
 
+    // Reset BOM package dropdown
+    const bomPackage = document.getElementById("bomPackage");
+
+    if (bomPackage) {
+        bomPackage.value = "";
+    }
+
     updateButtons();
 }
-
