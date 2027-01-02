@@ -1,4 +1,3 @@
-
 // =============================================
 // GLOBAL VARIABLES
 // =============================================
@@ -27,6 +26,9 @@ document.addEventListener("DOMContentLoaded", () => {
     // BOM PACKAGE DROPDOWN EVENT
     document.getElementById("bomPackage")
         ?.addEventListener("change", displayBOMResult);
+
+    // CREATE STOCK MANAGEMENT PANEL
+    setupStockManagementUI();
 
     loadData();
 
@@ -58,6 +60,23 @@ async function loadData() {
         showRecords(inventory);
         updateInventoryCounts(inventory);
 
+        // STOCK MANAGEMENT UPDATE
+        populateStockComponentSelect();
+        renderStockAlerts();
+
+        // Refresh BOM records with latest stock quantities
+        bomResults.forEach(component => {
+
+            component.records = component.records.map(oldItem => {
+
+                const updatedItem = inventory.find(item =>
+                    item.uniqueCode === oldItem.uniqueCode
+                );
+
+                return updatedItem || oldItem;
+            });
+        });
+
         if (message) {
             message.innerText =
                 "Inventory loaded successfully. Total records: " +
@@ -85,7 +104,6 @@ function loadDropdowns() {
     const packageSelect = document.getElementById("package");
     const bomPackageSelect = document.getElementById("bomPackage");
 
-    // Get unique categories and packages from Inventory CSV
     const categories = [
         ...new Set(
             inventory
@@ -172,21 +190,17 @@ function parseOhms(value) {
 
     let text = String(value).toUpperCase().trim();
 
-    // Remove tolerance suffix
     text = text.replace(/[,;]\s*\d+(?:\.\d+)?[%&]?$/, "");
     text = text.replace(/(?:±|\+\/-)\s*\d+(?:\.\d+)?%?/g, "");
     text = text.replace(/\s*\d+(?:\.\d+)?%$/, "");
 
-    // Remove units
     text = text
         .replace(/OHMS?/g, "")
         .replace(/Ω/g, "")
         .replace(/\s/g, "");
 
-    // E represents ohms in some inventory formats
     text = text.replace(/E/g, "R");
 
-    // Handle 4K7, 4R7, 1M5
     const specialMatch = text.match(/^(\d+)([RKM])(\d+)$/);
 
     if (specialMatch) {
@@ -205,7 +219,6 @@ function parseOhms(value) {
         ) * multiplier;
     }
 
-    // Handle 470, 470R, 4.7K, 1M
     const normalMatch = text.match(/^(\d+(?:\.\d+)?)([RKM]?)$/);
 
     if (normalMatch) {
@@ -259,7 +272,6 @@ function searchResistors() {
             value.includes(searchValue) ||
             location.includes(searchValue);
 
-        // Numeric Ohms comparison
         if (searchedOhms > 0) {
 
             const inventoryOhms = parseOhms(item.value);
@@ -510,7 +522,6 @@ async function uploadBOM() {
             return;
         }
 
-        // Find Reference and Value columns
         const headerIndex = rows.findIndex(row => {
 
             const headers = row.map(normalizeHeader);
@@ -534,7 +545,6 @@ async function uploadBOM() {
         const referenceIndex = headers.indexOf("reference");
         const valueIndex = headers.indexOf("value");
 
-        // Read BOM components
         bomData = rows.slice(headerIndex + 1)
             .filter(row =>
                 row[referenceIndex]?.trim() &&
@@ -558,7 +568,7 @@ async function uploadBOM() {
             details.innerHTML = "Checking BOM components...";
         }
 
-        // Match using VALUE only
+        // MATCH USING VALUE ONLY
         for (const component of bomData) {
 
             const bomOhms = parseOhms(component.value);
@@ -630,7 +640,6 @@ function displayBOMResult() {
 
     const component = bomResults[currentIndex];
 
-    // Filter this BOM value's inventory matches by selected package
     const selectedPackage =
         document.getElementById("bomPackage")?.value || "";
 
@@ -853,7 +862,6 @@ function resetBOM() {
 
     if (details) details.innerHTML = "";
 
-    // Reset BOM package dropdown
     const bomPackage = document.getElementById("bomPackage");
 
     if (bomPackage) {
@@ -861,4 +869,481 @@ function resetBOM() {
     }
 
     updateButtons();
+}
+
+
+// ==================================================
+// STOCK MANAGEMENT SYSTEM - NEW CODE
+// ==================================================
+
+
+// =============================================
+// CREATE STOCK MANAGEMENT UI
+// =============================================
+
+function setupStockManagementUI() {
+
+    if (document.getElementById("stockManagementPanel")) {
+        return;
+    }
+
+    const panel = document.createElement("div");
+
+    panel.id = "stockManagementPanel";
+
+    panel.innerHTML = `
+
+        <style>
+
+            #stockManagementPanel {
+                margin: 25px 0;
+                padding: 20px;
+                border: 1px solid #ccc;
+                border-radius: 10px;
+                background: #f8f9fa;
+            }
+
+            #stockManagementPanel h2 {
+                margin-top: 0;
+            }
+
+            .stock-form {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+                gap: 12px;
+                align-items: end;
+            }
+
+            .stock-form label {
+                display: block;
+                font-weight: bold;
+                margin-bottom: 6px;
+            }
+
+            .stock-form input,
+            .stock-form select {
+                width: 100%;
+                box-sizing: border-box;
+                padding: 10px;
+                border: 1px solid #bbb;
+                border-radius: 5px;
+            }
+
+            #useStockButton {
+                padding: 11px 16px;
+                border: none;
+                border-radius: 5px;
+                background: #1769aa;
+                color: white;
+                cursor: pointer;
+                font-weight: bold;
+            }
+
+            #useStockButton:disabled {
+                background: #888;
+                cursor: not-allowed;
+            }
+
+            #stockMessage {
+                margin-top: 15px;
+                font-weight: bold;
+            }
+
+            .stock-alert {
+                margin: 8px 0;
+                padding: 12px;
+                border-radius: 5px;
+            }
+
+            .stock-normal {
+                background: #e8f5e9;
+                border-left: 5px solid #2e7d32;
+            }
+
+            .stock-low {
+                background: #fff3cd;
+                border-left: 5px solid #d39e00;
+            }
+
+            .stock-critical {
+                background: #fce4d6;
+                border-left: 5px solid #e65100;
+            }
+
+            .stock-out {
+                background: #f8d7da;
+                border-left: 5px solid #c62828;
+            }
+
+            #stockAlertList {
+                margin-top: 15px;
+            }
+
+            @media(max-width: 600px) {
+                .stock-form {
+                    grid-template-columns: 1fr;
+                }
+            }
+
+        </style>
+
+        <h2>Resistor Stock Management</h2>
+
+        <p>
+            Select a resistor, enter project name and quantity used.
+            Stock will be updated automatically.
+        </p>
+
+        <form id="stockUsageForm">
+
+            <div class="stock-form">
+
+                <div>
+                    <label for="stockComponent">
+                        Select Resistor
+                    </label>
+
+                    <select id="stockComponent" required>
+                        <option value="">Select Resistor</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label for="stockProject">
+                        Project / Work Name
+                    </label>
+
+                    <input
+                        type="text"
+                        id="stockProject"
+                        placeholder="Enter project name"
+                        required
+                    >
+                </div>
+
+                <div>
+                    <label for="stockUsedQuantity">
+                        Quantity Used
+                    </label>
+
+                    <input
+                        type="number"
+                        id="stockUsedQuantity"
+                        min="1"
+                        step="1"
+                        placeholder="Enter quantity"
+                        required
+                    >
+                </div>
+
+                <div>
+                    <button type="submit" id="useStockButton">
+                        Use Stock
+                    </button>
+                </div>
+
+            </div>
+
+        </form>
+
+        <div id="stockMessage"></div>
+
+        <h3>Stock Alerts</h3>
+
+        <div id="stockAlertList">
+            Loading stock information...
+        </div>
+
+    `;
+
+    const message = document.getElementById("message");
+    const records = document.getElementById("records");
+
+    if (message) {
+
+        message.insertAdjacentElement("afterend", panel);
+
+    } else if (records && records.closest("table")) {
+
+        records.closest("table").insertAdjacentElement(
+            "beforebegin",
+            panel
+        );
+
+    } else {
+
+        document.body.prepend(panel);
+    }
+
+    document.getElementById("stockUsageForm")
+        ?.addEventListener("submit", submitStockUsage);
+}
+
+
+// =============================================
+// POPULATE RESISTOR SELECT
+// =============================================
+
+function populateStockComponentSelect() {
+
+    const select = document.getElementById("stockComponent");
+
+    if (!select) return;
+
+    const previousValue = select.value;
+
+    select.innerHTML =
+        '<option value="">Select Resistor</option>';
+
+    inventory.forEach(item => {
+
+        const option = document.createElement("option");
+
+        option.value = item.uniqueCode;
+
+        option.textContent =
+            item.uniqueCode +
+            " | " +
+            item.value +
+            " | " +
+            item.package +
+            " | Available: " +
+            item.quantityNumber;
+
+        option.disabled = Number(item.quantityNumber) <= 0;
+
+        select.appendChild(option);
+    });
+
+    if (
+        previousValue &&
+        inventory.some(item => item.uniqueCode === previousValue)
+    ) {
+        select.value = previousValue;
+    }
+}
+
+
+// =============================================
+// SUBMIT STOCK USAGE
+// =============================================
+
+async function submitStockUsage(event) {
+
+    event.preventDefault();
+
+    const select = document.getElementById("stockComponent");
+    const projectInput = document.getElementById("stockProject");
+    const quantityInput = document.getElementById("stockUsedQuantity");
+
+    const message = document.getElementById("stockMessage");
+    const button = document.getElementById("useStockButton");
+
+    const uniqueCode = select.value;
+    const projectName = projectInput.value.trim();
+    const usedQuantity = Number(quantityInput.value);
+
+    if (!uniqueCode) {
+        message.innerText = "Please select a resistor.";
+        return;
+    }
+
+    if (!projectName) {
+        message.innerText = "Please enter project name.";
+        return;
+    }
+
+    if (
+        !Number.isInteger(usedQuantity) ||
+        usedQuantity <= 0
+    ) {
+        message.innerText = "Please enter a valid quantity.";
+        return;
+    }
+
+    const selectedItem = inventory.find(item =>
+        item.uniqueCode === uniqueCode
+    );
+
+    if (!selectedItem) {
+        message.innerText = "Selected resistor not found.";
+        return;
+    }
+
+    if (usedQuantity > Number(selectedItem.quantityNumber)) {
+        message.innerText =
+            "Insufficient stock. Available quantity: " +
+            selectedItem.quantityNumber;
+
+        return;
+    }
+
+    button.disabled = true;
+    button.innerText = "Updating...";
+
+    message.innerText = "Updating stock...";
+
+    try {
+
+        const formData = new URLSearchParams();
+
+        formData.append("uniqueCode", uniqueCode);
+        formData.append("projectName", projectName);
+        formData.append("usedQuantity", usedQuantity);
+
+        const response = await fetch("/api/use-stock", {
+
+            method: "POST",
+
+            headers: {
+                "Content-Type":
+                    "application/x-www-form-urlencoded"
+            },
+
+            body: formData.toString()
+
+        });
+
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+
+            throw new Error(
+                result.message || "Unable to update stock."
+            );
+        }
+
+        message.innerText =
+            "Stock updated successfully! Remaining stock: " +
+            result.remainingQuantity +
+            ". " +
+            result.emailMessage;
+
+        message.style.color = "#176b2c";
+
+        quantityInput.value = "";
+
+        // Reload inventory with updated stock
+        await loadData();
+
+        // Keep selected resistor selected
+        select.value = uniqueCode;
+
+        // Refresh BOM result if already uploaded
+        if (bomResults.length > 0) {
+            displayBOMResult();
+        }
+
+    } catch (error) {
+
+        console.error("Stock Update Error:", error);
+
+        message.innerText = error.message;
+        message.style.color = "#c62828";
+
+    } finally {
+
+        button.disabled = false;
+        button.innerText = "Use Stock";
+    }
+}
+
+
+// =============================================
+// DISPLAY STOCK ALERTS
+// =============================================
+
+function renderStockAlerts() {
+
+    const alertList = document.getElementById("stockAlertList");
+
+    if (!alertList) return;
+
+    if (inventory.length === 0) {
+
+        alertList.innerHTML = "No inventory records available.";
+        return;
+    }
+
+    const alertItems = inventory.filter(item =>
+        item.stockStatus &&
+        item.stockStatus !== "NORMAL"
+    );
+
+    if (alertItems.length === 0) {
+
+        alertList.innerHTML = `
+            <div class="stock-alert stock-normal">
+                All resistor stocks are at normal levels.
+            </div>
+        `;
+
+        return;
+    }
+
+    let html = "";
+
+    alertItems.forEach(item => {
+
+        let cssClass = "stock-normal";
+        let statusText = "NORMAL";
+
+        if (item.stockStatus === "LOW") {
+
+            cssClass = "stock-low";
+            statusText = "LOW STOCK";
+
+        } else if (item.stockStatus === "CRITICAL") {
+
+            cssClass = "stock-critical";
+            statusText = "CRITICAL STOCK";
+
+        } else if (item.stockStatus === "OUT_OF_STOCK") {
+
+            cssClass = "stock-out";
+            statusText = "OUT OF STOCK";
+        }
+
+        html += `
+
+            <div class="stock-alert ${cssClass}">
+
+                <strong>${statusText}</strong>
+
+                <br>
+
+                Unique Code:
+                ${escapeHTML(item.uniqueCode)}
+
+                <br>
+
+                Value:
+                ${escapeHTML(item.value)}
+
+                <br>
+
+                Package:
+                ${escapeHTML(item.package)}
+
+                <br>
+
+                Initial Stock:
+                ${Number(item.initialQuantity) || 0}
+
+                <br>
+
+                Remaining Stock:
+                ${Number(item.quantityNumber) || 0}
+
+                <br>
+
+                Stock Reduction:
+                ${Number(item.stockReductionPercent || 0).toFixed(2)}%
+
+            </div>
+
+        `;
+    });
+
+    alertList.innerHTML = html;
 }
