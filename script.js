@@ -1,3 +1,4 @@
+
 // =============================================
 // GLOBAL VARIABLES
 // =============================================
@@ -6,6 +7,7 @@ let inventory = [];
 let bomData = [];
 let bomResults = [];
 let currentIndex = 0;
+let bomPackageCurrentIndex = -1;
 
 
 // =============================================
@@ -162,20 +164,11 @@ function loadDropdowns() {
     }
 
     // BOM PACKAGE DROPDOWN
+    // Packages will be loaded according to matched BOM value.
     if (bomPackageSelect) {
 
         bomPackageSelect.innerHTML =
-            '<option value="">All Packages</option>';
-
-        packages.forEach(value => {
-
-            const option = document.createElement("option");
-
-            option.value = value;
-            option.textContent = value;
-
-            bomPackageSelect.appendChild(option);
-        });
+            '<option value="">All Matching Packages</option>';
     }
 }
 
@@ -563,6 +556,7 @@ async function uploadBOM() {
 
         bomResults = [];
         currentIndex = 0;
+        bomPackageCurrentIndex = -1;
 
         if (details) {
             details.innerHTML = "Checking BOM components...";
@@ -624,6 +618,71 @@ async function uploadBOM() {
 
 
 // =============================================
+// UPDATE BOM PACKAGE DROPDOWN
+// =============================================
+
+function updateBOMPackageDropdown(component) {
+
+    const bomPackageSelect =
+        document.getElementById("bomPackage");
+
+    if (!bomPackageSelect) return;
+
+    // GET ONLY PACKAGES FROM MATCHED RECORDS
+    const packages = [
+        ...new Set(
+            component.records
+                .map(item => String(item.package || "").trim())
+                .filter(Boolean)
+        )
+    ].sort((a, b) =>
+        a.localeCompare(b, undefined, {
+            numeric: true,
+            sensitivity: "base"
+        })
+    );
+
+    // CHECK IF CURRENT COMPONENT CHANGED
+    const componentChanged =
+        bomPackageCurrentIndex !== currentIndex;
+
+    // RESET PACKAGE WHEN MOVING TO ANOTHER COMPONENT
+    if (componentChanged) {
+
+        bomPackageCurrentIndex = currentIndex;
+
+        bomPackageSelect.innerHTML =
+            '<option value="">All Matching Packages</option>';
+    }
+
+    const previousSelection = componentChanged
+        ? ""
+        : bomPackageSelect.value;
+
+    bomPackageSelect.innerHTML =
+        '<option value="">All Matching Packages</option>';
+
+    // ADD MATCHED PACKAGES ONLY
+    packages.forEach(packageName => {
+
+        const option = document.createElement("option");
+
+        option.value = packageName;
+        option.textContent = packageName;
+
+        bomPackageSelect.appendChild(option);
+    });
+
+    // KEEP SELECTION IF STILL AVAILABLE
+    if (packages.includes(previousSelection)) {
+        bomPackageSelect.value = previousSelection;
+    } else {
+        bomPackageSelect.value = "";
+    }
+}
+
+
+// =============================================
 // DISPLAY BOM RESULT
 // =============================================
 
@@ -640,9 +699,13 @@ function displayBOMResult() {
 
     const component = bomResults[currentIndex];
 
+    // UPDATE PACKAGE DROPDOWN FOR CURRENT BOM COMPONENT
+    updateBOMPackageDropdown(component);
+
     const selectedPackage =
         document.getElementById("bomPackage")?.value || "";
 
+    // FILTER MATCHED RECORDS BY SELECTED PACKAGE
     const filteredRecords = selectedPackage
         ? component.records.filter(item =>
             String(item.package || "").trim().toLowerCase() ===
@@ -669,7 +732,7 @@ function displayBOMResult() {
             <h4>
                 Selected Package: ${selectedPackage
                     ? escapeHTML(selectedPackage)
-                    : "All Packages"}
+                    : "All Matching Packages"}
             </h4>
 
     `;
@@ -854,6 +917,7 @@ function resetBOM() {
     bomData = [];
     bomResults = [];
     currentIndex = 0;
+    bomPackageCurrentIndex = -1;
 
     const fileInput = document.getElementById("bomFile");
     const details = document.getElementById("componentDetails");
@@ -865,6 +929,8 @@ function resetBOM() {
     const bomPackage = document.getElementById("bomPackage");
 
     if (bomPackage) {
+        bomPackage.innerHTML =
+            '<option value="">All Matching Packages</option>';
         bomPackage.value = "";
     }
 
